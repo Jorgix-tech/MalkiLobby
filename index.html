@@ -1,4 +1,4 @@
-<!-- MASTER V4.9 - FIX NEWS LOGO CSS INVERT (Updated: 2026-10-04) -->
+<!-- MASTER V5.1 - PARASHA & HOLIDAY PIQUANCY IN SHABBAT WIDGET (Updated: 2026-12-19) -->
 <!DOCTYPE html>
 <html lang="he" dir="rtl">
 <head>
@@ -153,6 +153,105 @@
             }
         }
 
+        // --- Multi-Building & Hikvision / Fully Kiosk Helpers ---
+        const BUILDING_OPTIONS = [
+            { id: 'all', label: 'כל הבניינים (7-9-11)' },
+            { id: '7', label: 'בניין 7 (יעקב בן סירא 7)' },
+            { id: '9', label: 'בניין 9 (יעקב בן סירא 9)' },
+            { id: '11', label: 'בניין 11 (יעקב בן סירא 11)' }
+        ];
+
+        function getDeviceBuildingId() {
+            try {
+                const params = new URLSearchParams(window.location.search);
+                const urlBuilding = params.get('building');
+                if (urlBuilding && ['all', '7', '9', '11'].includes(urlBuilding)) {
+                    localStorage.setItem('deviceBuildingId', urlBuilding);
+                    return urlBuilding;
+                }
+                const saved = localStorage.getItem('deviceBuildingId');
+                if (saved && ['all', '7', '9', '11'].includes(saved)) {
+                    return saved;
+                }
+            } catch (e) {}
+            return 'all';
+        }
+
+        function saveDeviceBuildingId(bId) {
+            try {
+                localStorage.setItem('deviceBuildingId', bId || 'all');
+            } catch (e) {}
+        }
+
+        function isFullyKioskAvailable() {
+            return typeof window !== 'undefined' && typeof window.fully !== 'undefined' && typeof window.fully.playVideo === 'function';
+        }
+
+        function buildCameraStreamUrl(cam, maskPassword) {
+            if (!cam) return '';
+            if (cam.useCustomUrl) {
+                const raw = (cam.customUrl || '').trim();
+                if (!maskPassword) return raw;
+                return raw.replace(/:\/\/([^:@]+):([^@]+)@/, '://$1:••••••@');
+            }
+            const cleanIp = (cam.ip || '').trim().replace(/^(rtsp|https?):\/\//i, '').replace(/\/.*$/, '');
+            if (!cleanIp) return '';
+            const port = (cam.port || '554').toString().trim() || '554';
+            const user = (cam.username || '').trim();
+            const pass = cam.password || '';
+            const chNum = Math.max(1, parseInt(cam.channel || 1, 10) || 1);
+            const streamDigit = cam.streamType === 'main' ? 1 : 2; // Hikvision: 101 = Main, 102 = Sub-stream
+            const channelCode = (chNum * 100) + streamDigit;
+            let authPart = '';
+            if (user) {
+                authPart = maskPassword
+                    ? `${user}:${pass ? '••••••' : ''}@`
+                    : `${encodeURIComponent(user)}:${encodeURIComponent(pass)}@`;
+            }
+            return `rtsp://${authPart}${cleanIp}:${port}/Streaming/Channels/${channelCode}`;
+        }
+
+        let activeFullyStopTimer = null;
+        function stopFullyKioskVideo() {
+            if (activeFullyStopTimer) {
+                clearTimeout(activeFullyStopTimer);
+                activeFullyStopTimer = null;
+            }
+            try {
+                if (typeof window !== 'undefined' && typeof window.fully !== 'undefined' && typeof window.fully.stopVideo === 'function') {
+                    window.fully.stopVideo();
+                }
+            } catch (e) {
+                console.warn("Fully Kiosk stopVideo error:", e);
+            }
+        }
+
+        function playFullyKioskCamera(streamUrl, durationSec, onFinish) {
+            if (!streamUrl || !isFullyKioskAvailable()) {
+                if (onFinish) onFinish(false);
+                return () => {};
+            }
+            stopFullyKioskVideo();
+            try {
+                // fully.playVideo(url, loop, showControls, exitOnTouch, exitOnCompletion)
+                window.fully.playVideo(streamUrl, false, false, true, true);
+            } catch (e) {
+                console.error("Fully Kiosk playVideo error:", e);
+                if (onFinish) onFinish(false);
+                return () => {};
+            }
+            const ms = Math.max(5, parseInt(durationSec || 12, 10)) * 1000;
+            activeFullyStopTimer = setTimeout(() => {
+                activeFullyStopTimer = null;
+                stopFullyKioskVideo();
+                if (onFinish) onFinish(true);
+            }, ms);
+
+            return () => {
+                stopFullyKioskVideo();
+            };
+        }
+
         const Icons = {
             Sun: () => <svg xmlns="http://www.w3.org/2000/svg" width="100%" height="100%" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-yellow-400"><circle cx="12" cy="12" r="5"/><path d="M12 1v2"/><path d="M12 21v2"/><path d="M4.22 4.22l1.42 1.42"/><path d="M18.36 18.36l1.42 1.42"/><path d="M1 12h2"/><path d="M21 12h2"/><path d="M4.22 19.78l1.42-1.42"/><path d="M18.36 5.64l1.42-1.42"/></svg>,
             CloudSun: () => <svg xmlns="http://www.w3.org/2000/svg" width="100%" height="100%" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-yellow-200"><path d="M12 2v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="M20 12h2"/><path d="m19.07 4.93-1.41 1.41"/><path d="M15.947 12.65a4 4 0 0 0-5.925-4.128"/><path d="M13 22H7a5 5 0 1 1 4.9-6H13a3 3 0 0 1 0 6Z"/></svg>,
@@ -200,8 +299,13 @@
                 volume: 0.15,
                 musicUrl: "", 
                 geminiKey: "",
-                theme: "dark"
+                theme: "dark",
+                camerasEnabled: true,
+                cameraIntervalSec: 60,
+                cameraDurationSec: 12,
+                cameraDisplayMode: "fully"
             },
+            cameras: [],
             messages: [
                 { id: 1, title: "ברוכים הבאים", content: "מערכת המידע החדשה של הבניין פעילה." }
             ],
@@ -243,10 +347,11 @@
             dbDisabled = true;
         }
 
-        const useData = (collectionName, initialValue) => {
+        const useData = (collectionName, initialValue, skipRemote = false) => {
             const STORAGE_KEY = collectionName; 
 
             const [data, setData] = useState(() => {
+                if (skipRemote) return initialValue;
                 try {
                     const cached = localStorage.getItem(STORAGE_KEY);
                     let parsed = cached ? JSON.parse(cached) : initialValue;
@@ -260,6 +365,7 @@
             });
             
             useEffect(() => {
+                if (skipRemote) return;
                 let unsubscribe = () => {};
                 if (db && !dbDisabled) {
                     try {
@@ -286,7 +392,7 @@
                     } catch (e) { dbDisabled = true; }
                 }
                 return () => unsubscribe();
-            }, []);
+            }, [skipRemote]);
 
             const updateData = (newData) => {
                 // Poison pill protection: remove items with massive base64 URLs that would block Firestore writes (limit is 1MB per document)
@@ -348,7 +454,411 @@
             return holidays;
         };
 
-        // --- Ext API: Fetch Shabbat Times ---
+        // --- Built-in Parasha & Holiday Piquancy / Trivia Database ---
+        const PARASHA_TRIVIA_DB = {
+            // ספר בראשית
+            "בראשית": {
+                summary: "סיפור בריאת העולם בשישה ימים, גן עדן והאדם הראשון, עד סיפורם של קין והבל.",
+                fact: "הביטוי היומיומי \"תוהו ובוהו\" מופיע כבר בפסוק השני בתורה, וגם השאלה המפורסמת \"השומר אחי אנוכי?\" נולדה ממש בפרשה זו."
+            },
+            "נח": {
+                summary: "סיפור המבול, תיבת נח והקשת בענן כסמל לברית מחודשת עם האנושות, לצד סיפור מגדל בבל.",
+                fact: "היונה עם עלה הזית שבאה לבשר לנח שהמים שככו הפכה מאז ועד היום לסמל השלום המוכר ביותר בעולם."
+            },
+            "לך לך": {
+                summary: "המסע החלוצי של אברהם ושרה מאור כשדים לארץ כנען וההבטחה להפוך לאומה גדולה.",
+                fact: "בפרשה זו אברם ושרי מקבלים תוספת של אות אחת לשמם והופכים ל\"אברהם\" ו\"שרה\" – שינוי השם הראשון בהיסטוריה המקראית."
+            },
+            "וירא": {
+                summary: "הכנסת האורחים המפורסמת של אברהם בחום היום, הפיכת סדום ועמורה, לידת יצחק וניסיון העקידה.",
+                fact: "מהצחוק של שרה כששמעה שתלד בגיל 90 נגזר השם \"יצחק\" – השם המקראי היחיד שמשמעותו המילולית היא צחוק ושמחה."
+            },
+            "חיי שרה": {
+                summary: "אברהם רוכש את מערת המכפלה בחברון, ואליעזר יוצא למצוא כלה ליצחק ופוגש את רבקה ליד הבאר.",
+                fact: "\"מבחן הגמלים\" שערך אליעזר לרבקה ליד המעיין הפך לסמל נצחי לבחירת אנשים לפי טוב לבם והיחס שלהם לבעלי חיים."
+            },
+            "תולדות": {
+                summary: "סיפור האחים התאומים והשונים יעקב ועשו, מכירת הבכורה תמורת נזיד עדשים ופרשת הברכות של יצחק.",
+                fact: "המטבע הלשוני \"מכר בנזיד עדשים\" – ויתור על דבר יקר ערך תמורת סיפוק רגעי – נולד מתוך הסיר האדום שבפרשה זו."
+            },
+            "ויצא": {
+                summary: "יעקב חולם על הסולם שמגיע השמיימה ויוצא ל-20 שנות עבודה אצל לבן, שם נולדים רוב שבטי ישראל.",
+                fact: "אחד ממשפטי האהבה היפים בעברית נכתב כאן על יעקב ורחל: \"ויהיו בעיניו כימים אחדים באהבתו אותה\"."
+            },
+            "וישלח": {
+                summary: "המפגש הטעון והפיוס בין יעקב לעשו אחרי שנות נתק ארוכות, והמאבק הלילי המסתורי במעבר יבוק.",
+                fact: "בלילה הזה יעקב מקבל לראשונה את השם \"ישראל\" – השם שמלווה את העם והמדינה שלנו עד עצם היום הזה."
+            },
+            "וישב": {
+                summary: "סיפור יוסף בעל החלומות, כתונת הפסים שקיבל מאביו והמכירה הדרמטית שמורידה אותו למצרים.",
+                fact: "\"כתונת הפסים\" הפכה מאז לביטוי עולמי ליחס מועדף, וגלגוליו המדהימים של יוסף מבור הכלא אל הארמון מתחילים ממש כאן."
+            },
+            "מקץ": {
+                summary: "יוסף פותר את חלומות פרעה על שבע הפרות ושבע השיבולים, ומתמנה למשנה למלך מצרים בשנות הרעב.",
+                fact: "המושג הכלכלי המוכר \"שבע השנים הטובות ושבע השנים הרעות\" (חיסכון בזמן שפע לימי משבר) נולד מתוכנית החירום של יוסף!"
+            },
+            "ויגש": {
+                summary: "שיא הדרמה בספר בראשית: יהודה מתייצב באומץ מול השליט המצרי, ויוסף חושף בדמעות את זהותו בפני אחיו.",
+                fact: "הרגע שבו יוסף זועק \"אני יוסף, העוד אבי חי?\" ומפייס את אחיו אחרי 22 שנה נחשב לאחת מסצנות האיחוד המטלטלות בספרות העולמית."
+            },
+            "ויחי": {
+                summary: "יעקב מברך את נכדיו אפרים ומנשה ואת שנים-עשר השבטים בברכה אישית לפני מותו, וחותם את ספר בראשית.",
+                fact: "הברכה שמברכים בה את הילדים בכל ערב שבת – \"ישימך אלוהים כאפרים וכמנשה\" – נאמרה לראשונה על ידי יעקב בפרשה זו!"
+            },
+
+            // ספר שמות
+            "שמות": {
+                summary: "שעבוד מצרים, הצלת משה התינוק בתיבה ביאור ובחירתו מול הסנה הבוער להנהיג את היציאה לחירות.",
+                fact: "דווקא בת פרעה המצרית היא זו שהעניקה למשה את שמו העברי (\"כי מן המים משיתיהו\"), כאות להצלה וחמלה אנושית."
+            },
+            "וארא": {
+                summary: "משה ואהרן מתייצבים מול פרעה בקריאה \"שלח את עמי\", ושבע המכות הראשונות נוחתות על מצרים מדם ועד ברד.",
+                fact: "מפרשה זו נכנסו לעברית היומיומית ביטויים כמו \"מכת צפרדע\" ו\"הכביד את ליבו\" כתיאור לעקשנות שמסרבת לראות את המציאות."
+            },
+            "בא": {
+                summary: "שלוש המכות האחרונות, ליל יציאת מצרים הדרמטי בחיפזון והציווי על לוח החודשים העברי והמצות.",
+                fact: "מכאן הגיע הביטוי \"חושך מצרים\", וגם המצווה לספר לילדים בליל הסדר את סיפור החירות (\"והגדת לבנך\") שמלווה אותנו אלפי שנים."
+            },
+            "בשלח": {
+                summary: "קריעת ים סוף, שירת הים החגיגית של משה ומרים ותחילת המסע במדבר עם ירידת המן מן השמיים.",
+                fact: "שבת זו מכונה \"שבת שירה\" בזכות שירת הים, ויש בה מנהג יפהפה וותיק לפזר פירורים וגרעינים לציפורים בחוץ!"
+            },
+            "יתרו": {
+                summary: "יתרו חותן משה מייעץ לו כיצד לבנות מערכת משפט יעילה, ובני ישראל ניצבים בהר סיני למעמד עשרת הדיברות.",
+                fact: "יתרו נחשב ל\"יועץ הארגוני\" הראשון בתנ\"ך – הוא זיהה שמשה נשחק לבדו ולימד אותו את אומנות האצלת הסמכויות!"
+            },
+            "משפטים": {
+                summary: "קובץ חוקים חברתיים רחב – מדיני נזיקין ושמירה ועד הגנה על החלש, השבת אבידה וצדק בבתי הדין.",
+                fact: "כאן מופיע הכלל המוסרי המפתיע לעזור אפילו ליריב שלך כשחמורו קורס תחת המשא (\"עזוב תעזוב עמו\") – שיעור עתיק בערבות הדדית."
+            },
+            "תרומה": {
+                summary: "בני ישראל מתבקשים לתרום מנדבת ליבם להקמת המשכן וכליו: ארון הברית, השולחן ומנורת הזהב הטהור.",
+                fact: "עיצוב מנורת שבעת הקנים המתואר כאן בפרטי פרטים עם כפתורים ופרחים הוא המקור הישיר לסמל הרשמי של מדינת ישראל!"
+            },
+            "תצוה": {
+                summary: "תיאור בגדי הכהונה המפוארים, החושן המשובץ ב-12 אבני החן של השבטים והדלקת נר התמיד בשמן זית זך.",
+                fact: "זו הפרשה היחידה מאז הולדת משה רבנו ועד סוף חומש במדבר שבה השם \"משה\" לא מופיע אפילו פעם אחת!"
+            },
+            "כי תשא": {
+                summary: "מפקד מחצית השקל, משבר חטא העגל ושבירת הלוחות, ולבסוף הסליחה והכנת לוחות הברית השניים.",
+                fact: "כשמיכלאנג'לו פיסל את משה עם \"קרניים\" ברומא, זו הייתה טעות תרגום מפורסמת לפסוק מהפרשה: \"כי קרן עור פניו\" (מלשון קרני אור!)."
+            },
+            "ויקהל": {
+                summary: "העם מתגייס בהתלהבות אדירה לבניית המשכן, עד שהאומנים מבקשים ממשה לעצור את התרומות כי נאסף די והותר.",
+                fact: "זהו כנראה קמפיין גיוס ההמונים המוצלח בהיסטוריה (\"וייכלא העם מהביא\") – רגע נדיר שבו כולם רצו לתת מעצמם למען המטרה המשותפת."
+            },
+            "פקודי": {
+                summary: "משה מוסר לעם דו\"ח כספי שקוף ומדויק על כל גרם זהב, כסף ונחושת שנאסף למשכן עם השלמת הקמתו.",
+                fact: "פרשת פקודי היא שיעור מאלף בשקיפות ציבורית – אפילו מנהיג כמו משה מפרט לציבור בדיוק לאן הלך כל שקל מהקופה המשותפת!"
+            },
+            "ויקהל פקודי": {
+                summary: "התגייסות העם כולו להקמת המשכן לצד דו\"ח השקיפות המלא שמוסר משה על כל התרומות עד להשלמת המלאכה.",
+                fact: "צמד הפרשות מחבר בין קמפיין \"גיוס ההמונים\" הנלהב ביותר במקרא לבין מופת של מינהל תקין ושקיפות מלאה מול הציבור."
+            },
+
+            // ספר ויקרא
+            "ויקרא": {
+                summary: "פתיחת ספר ויקרא בדיני הקורבנות במשכן – כולל התייחסות מיוחדת למי ששגה בטעות, גם אם הוא נשיא או מנהיג.",
+                fact: "המילה הראשונה בפרשה נכתבת בכל ספר תורה עם האות א' מוקטנת (\"ויקרא\"), מה שהפך במסורת לסמל לענווה ולצניעות של משה."
+            },
+            "צו": {
+                summary: "סדרי העבודה היומיומיים של הכהנים במשכן והציווי לשמור על האש היוקדת על המזבח ללא הפסקה.",
+                fact: "מהפסוק \"אש תמיד תוקד על המזבח לא תכבה\" נולד המושג \"אש התמיד\" – החוכמה לשמור על התלהבות והתמדה גם בשגרה היומיומית."
+            },
+            "שמיני": {
+                summary: "חנוכת המשכן החגיגית ביום השמיני, הטרגדיה של נדב ואביהוא, ורשימת סימני בעלי החיים הכשרים למאכל.",
+                fact: "בין העופות בפרשה מופיעה החסידה – וחז\"ל הסבירו ששמה היפה ניתן לה מפני שהיא \"עושה חסד עם חברותיה\" וחולקת איתן מזון!"
+            },
+            "תזריע": {
+                summary: "דיני טהרה לאחר לידה ונגעי הצרעת המקראית, שנתפסו כביטוי חיצוני להתנהגות חברתית ולשמירה על הלשון.",
+                fact: "המסורת קושרת את נגעי העור שבפרשה לרכילות ולשון הרע – תזכורת עתיקה לכוח העצום שיש למילים שאנחנו בוחרים לומר."
+            },
+            "מצורע": {
+                summary: "תהליך הריפוי, הטהרה והחזרה המכובדת של המצורע אל תוך הקהילה לאחר תקופת הבידוד מחוץ למחנה.",
+                fact: "עקרון ה\"בידוד\" הרפואי מופיע כבר כאן (\"בדד ישב מחוץ למחנה\"), לצד טקס שנועד להחזיר את המחלים לחברה ללא דופי או סטיגמה."
+            },
+            "תזריע מצורע": {
+                summary: "צמד הפרשות עוסק בנגעי הצרעת ובתהליך הריפוי והחזרה לקהילה, תוך חיבור בין בריאות הגוף לאחריות חברתית.",
+                fact: "חז\"ל דרשו את המילה \"מצורע\" כקיצור של \"מוציא שם רע\" – תזכורת יפה לכך שמילים טובות ופרגון שומרים על בריאות הקהילה והשכנים!"
+            },
+            "אחרי מות": {
+                summary: "תיאור עבודת יום הכיפורים בקודש הקודשים, שליחת השעיר למדבר וכללי קדושת המשפחה.",
+                fact: "הביטוי העברי השגור \"שעיר לעזאזל\" (מי שנושא באשמה של כולם) מגיע מילה במילה מתיאור השעיר שנשלח למדבר בפרשה זו!"
+            },
+            "קדושים": {
+                summary: "לב המצוות החברתיות בתורה: כיבוד הורים, מתנות לעניים, יושר במסחר והתחשבות בזולת.",
+                fact: "בפרשה קצרה אחת מסתתרים יחד הכללים המפורסמים ביותר: \"ואהבת לרעך כמוך\", \"מפני שיבה תקום\" ו\"לפני עיוור לא תיתן מכשול\"!"
+            },
+            "אחרי מות קדושים": {
+                summary: "שילוב מרתק בין קדושת יום הכיפורים לבין קוד האתיקה החברתי הגבוה ביותר ביחסים שבין אדם לחברו.",
+                fact: "בצמד הפרשות הזה נפגשים יחד הביטוי המפורסם \"שעיר לעזאזל\" והציווי האלמותי \"ואהבת לרעך כמוך\"!"
+            },
+            "אמור": {
+                summary: "לוח השנה המלא של חגי ומועדי ישראל – משבת ופסח ועד ראש השנה, יום הכיפורים וסוכות עם ארבעת המינים.",
+                fact: "כאן מופיע הביטוי המוכר \"עין תחת עין\", שחכמי המשנה והתלמוד פירשו כחובת פיצוי כספי הוגן לנפגע ולא כפגיעה פיזית."
+            },
+            "בהר": {
+                summary: "מצוות השמיטה והיובל – מנוחה לאדמה בכל שנה שביעית, שמיטת חובות ותמיכה באדם שנקלע למשבר כלכלי.",
+                fact: "על \"פעמון החירות\" המפורסם בפילדלפיה שבארה\"ב חרוט באנגלית פסוק ישיר מהפרשה שלנו: \"וקראתם דרור בארץ לכל יושביה\"!"
+            },
+            "בחוקותי": {
+                summary: "הברכות לשפע חקלאי, גשמים בעיתם ושלום בארץ, וחתימת ספר ויקרא בקריאה המסורתית \"חזק חזק ונתחזק\".",
+                fact: "ברכת השלום שבפרשה – \"ונתתי שלום בארץ... וחרב לא תעבור בארצכם\" – היא מהפסוקים המצוטטים ביותר בתולדות חזון השלום."
+            },
+            "בהר בחוקותי": {
+                summary: "חתימת ספר ויקרא בחוקי השמיטה, היובל והערבות הכלכלית, לצד ברכת השפע והשלום בארץ.",
+                fact: "הפסוק \"וקראתם דרור בארץ לכל יושביה\" מהפרשה נבחר להיחרט על פעמון החירות ההיסטורי בארה\"ב כסמל עולמי לחופש!"
+            },
+
+            // ספר במדבר
+            "במדבר": {
+                summary: "מפקד שבטי ישראל במדבר וסידור המחנה בארבע רוחות השמיים סביב אוהל מועד – כל שבט, סמלו ודגלו.",
+                fact: "ספר במדבר נקרא בשפות העולם בשם \"Numbers\" (מספרים) בזכות מפקד האוכלוסין המסודר שפותח את הפרשה הזו!"
+            },
+            "נשא": {
+                summary: "סיום מפקד הלוויים, פרשת הנזיר וחנוכת המזבח בתרומותיהם השוות של כל שנים-עשר נשיאי השבטים.",
+                fact: "זו הפרשה הארוכה ביותר בתורה כולה (176 פסוקים!), ובתוכה מופיעה \"ברכת כהנים\" שנמצאה חרוטה בירושלים על קמעות כסף בני 2,600 שנה!"
+            },
+            "בהעלותך": {
+                summary: "הדלקת מנורת הזהב, מסעות המחנה לפי אות החצוצרות והענן, והגעגועים של העם לקישואים ולאבטיחים שבמצרים.",
+                fact: "הפסוק \"ויהי בנסוע הארון\" שנאמר בכל פתיחת היכל מופיע כאן, ובספר התורה הוא מוקף בשתי אותיות נ' הפוכות כסימני סוגריים עתיקים!"
+            },
+            "שלח": {
+                summary: "שליחת שנים-עשר המרגלים לתור את ארץ כנען, אשכול הענבים הענק שהביאו והוויכוח הגורלי מול יהושע וכלב.",
+                fact: "ציור שני המרגלים הנושאים אשכול ענבים עצום על מוט הפך לסמל המיתולוגי של משרד התיירות הישראלי ושל תעשיית היין בארץ!"
+            },
+            "קרח": {
+                summary: "המחלוקת הפוליטית הסוערת של קרח ועדתו נגד מנהיגות משה ואהרן, ומבחן פריחת השקדים במטהו של אהרן.",
+                fact: "מפרשה זו צמחו שני ביטויים שכולנו אומרים עד היום: \"עשיר כקורח\" (על פי אגדות חז\"ל על אוצרותיו) ו\"בלעה אותו האדמה\"!"
+            },
+            "חקת": {
+                summary: "פרשת הפרה האדומה, פטירת מרים ואהרן, הוצאת המים מהסלע ונחש הנחושת שהביא מרפא במדבר.",
+                fact: "הסמל המוכר של עולם הרפואה ובתי המרקחת – נחש הכרוך סביב מוט – מתכתב במקורות התרבות עם \"נחש הנחושת\" שבפרשה זו!"
+            },
+            "בלק": {
+                summary: "בלק מלך מואב שוכר את בלעם לקלל את ישראל, אך אתונו רואה מלאך ומדברת – והקללות הופכות בפיו לברכות מופלאות.",
+                fact: "הפסוק המפורסם שמקדם כל נכנס לבית כנסת – \"מה טובו אוהליך יעקב, משכנותיך ישראל\" – נאמר דווקא על ידי הקוסם בלעם!"
+            },
+            "חקת בלק": {
+                summary: "דרמות הסיום של מסע המדבר: ממי המריבה ונחש הנחושת ועד הפיכת קללותיו של בלעם לברכת \"מה טובו אוהליך יעקב\".",
+                fact: "בצמד פרשות זה מככבת החיה המדברת השנייה והאחרונה בתורה כולה (אחרי הנחש בגן עדן) – האתון הנאמנה של בלעם!"
+            },
+            "פינחס": {
+                summary: "ברית השלום לפינחס, מפקד הדור החדש לקראת הכניסה לארץ ומינוי יהושע בן נון למחליפו של משה.",
+                fact: "כאן נרשם התקדים המשפטי הראשון לשוויון זכויות ירושה לנשים – עתירתן האמיצה של חמש בנות צלפחד, שהתקבלה במלואה!"
+            },
+            "מטות": {
+                summary: "החובה המוסרית לעמוד בדיבור ובהבטחות, לצד בקשת שבטי ראובן וגד להתיישב בעבר הירדן המזרחי.",
+                fact: "מתגובתו הנחרצת של משה לשבטים נולדה השאלה המהדהדת בעברית עד ימינו: \"האחיכם יבואו למלחמה ואתם תשבו פה?\"."
+            },
+            "מסעי": {
+                summary: "יומן המסע המלא של כל 42 התחנות ממצרים עד הירדן, שרטוט גבולות הארץ והקמת ערי המקלט.",
+                fact: "שמות של תחנות מדבר עתיקות מהרשימה שבפרשה – כמו יטבתה, אילות וחצרות – קמו לתחייה והפכו ליישובים מוכרים בישראל!"
+            },
+            "מטות מסעי": {
+                summary: "חתימת ספר במדבר בערבות ההדדית בין השבטים וסיכום כל 42 תחנות המסע מיציאת מצרים ועד שערי הארץ.",
+                fact: "תחנות עתיקות בנות אלפי שנים מתוך יומן המסע שבפרשה, כמו יטבתה ואילות, הפכו לשמות של יישובים פורחים בערבה!"
+            },
+
+            // ספר דברים
+            "דברים": {
+                summary: "משה פותח בנאום הפרידה הגדול שלו על שפת הירדן, סוקר את מסע המדבר ומצווה על שופטי העם לשפוט בצדק גמור.",
+                fact: "פרשה זו נקראת תמיד בשבת שלפני תשעה באב (\"שבת חזון\"), ובה נאמר הכלל השיפוטי הידוע: \"כקטון כגדול תשמעון\"."
+            },
+            "ואתחנן": {
+                summary: "תפילתו האישית של משה לראות את הארץ, חזרה על עשרת הדיברות וקריאת \"שמע ישראל\".",
+                fact: "שבת זו מכונה \"שבת נחמו\" (לאחר תשעה באב), ובתוכה מופיע אחד המשפטים היפים והתמציתיים בתורה: \"ועשית הישר והטוב\"."
+            },
+            "עקב": {
+                summary: "תיאור יופייה ושפעה של הארץ המובטחת, לצד תזכורת לשמור על צניעות והכרת תודה גם בזמני הצלחה ורווחה.",
+                fact: "רשימת \"שבעת המינים\" המפורסמת שבהם התברכה ארץ ישראל – מחיטה ושעורה ועד תאנה, רימון, זית ותמר – מופיעה בפרשה זו!"
+            },
+            "ראה": {
+                summary: "הבחירה החופשית בין ברכה לקללה, השמחה בחגי ישראל ומצוות הנתינה והצדקה ברוחב לב.",
+                fact: "הביטוי העברי \"יד קפוצה\" (קמצנות) נולד ישירות מהפסוק בפרשה שלנו: \"לא תאמץ את לבבך ולא תקפוץ את ידך\" – אלא \"פתוח תפתח\"!"
+            },
+            "שופטים": {
+                summary: "הקמת מערכת משפט נקייה משוחד (\"צדק צדק תרדוף\"), הגבלת כוחו של המלך וחוקי מוסר וסביבה אפילו בשעת מלחמה.",
+                fact: "המשפט שהפך לקלאסיקה ישראלית – \"כי האדם עץ השדה\" – מקורו בציווי האקולוגי הקדום בפרשה שאוסר לכרות עצי פרי!"
+            },
+            "כי תצא": {
+                summary: "הפרשה הגדושה ביותר במצוות מעשיות בתורה (74 מצוות!), העוסקת בהשבת אבידה, זכויות עובדים ואחריות לבטיחות הבית.",
+                fact: "חובת התקנת מעקה בטיחות במרפסת ועל הגג בחוק הישראלי נשענת עד היום על הציווי המפורש מכאן: \"ועשית מעקה לגגך\"!"
+            },
+            "כי תבוא": {
+                summary: "הבאת הביכורים הראשונים בסלסלה לירושלים מתוך הכרת תודה על הטוב שיש לנו, ומעמד הברכות בהר גריזים.",
+                fact: "כל מסורת טקסי הביכורים והטנא החגיגיים בגני הילדים וביישובים בחג השבועות נולדה מתיאור סל הביכורים שפותח את הפרשה!"
+            },
+            "נצבים": {
+                summary: "כל רבדי העם מתייצבים יחד בערבות הדדית לכריתת ברית של התחדשות ותקווה רגע לפני פתיחת השנה החדשה.",
+                fact: "מכאן לקוח המשפט המעצים \"לא בשמיים היא... כי קרוב אליך הדבר מאוד\" – תזכורת שכל שינוי טוב נמצא ממש בהישג ידנו."
+            },
+            "וילך": {
+                summary: "יום הולדתו ה-120 של משה רבנו, העברת שרביט ההנהגה ליהושע לעיני העם בקריאה \"חזק ואמץ\" וכתיבת ספר התורה.",
+                fact: "זו הפרשה הקצרה ביותר בתורה כולה (30 פסוקים בלבד!), והברכה הישראלית \"עד מאה ועשרים!\" מבוססת על דברי משה בפרשה זו."
+            },
+            "נצבים וילך": {
+                summary: "ברית האחדות של כל העם לקראת השנה החדשה והעברת שרביט ההנהגה ממשה ליהושע בקריאה \"חזק ואמץ\".",
+                fact: "צמד הפרשות מחבר את המסר המעצים \"לא בשמיים היא\" יחד עם מקור הברכה האהובה \"עד 120\" מיום הולדתו של משה!"
+            },
+            "האזינו": {
+                summary: "שירת הפרידה הפיוטית של משה (\"האזינו השמיים ואדברה\"), הסוקרת בלשון ציורית מרהיבה את תולדות העם וייעודו.",
+                fact: "בכל ספר תורה פרשת האזינו נכתבת בעיצוב גרפי מיוחד של שני טורים מקבילים עם רווח באמצע – ממש כמו שיר בספר שירה!"
+            },
+            "וזאת הברכה": {
+                summary: "הפרשה החותמת את התורה (ביום שמחת תורה): משה מברך כל שבט לפי ייחודו וצופה מראש הר נבו אל הארץ המובטחת.",
+                fact: "מיד כשקוראים את המילים האחרונות בתורה (\"לעיני כל ישראל\"), גוללים ומתחילים מיד מ\"בראשית\" – כי ללימוד ולהתחדשות אין סוף!"
+            }
+        };
+
+        const PARASHA_ALIASES = {
+            "נוח": "נח",
+            "תולדת": "תולדות",
+            "בוא": "בא",
+            "תצווה": "תצוה",
+            "כי תישא": "כי תשא",
+            "מצרע": "מצורע",
+            "תזריע מצרע": "תזריע מצורע",
+            "קדשים": "קדושים",
+            "אחרי מות קדשים": "אחרי מות קדושים",
+            "אמר": "אמור",
+            "בחקתי": "בחוקותי",
+            "בחוקתי": "בחוקותי",
+            "בחקותי": "בחוקותי",
+            "בהר בחקתי": "בהר בחוקותי",
+            "בהר בחוקתי": "בהר בחוקותי",
+            "בהר בחקותי": "בהר בחוקותי",
+            "נשוא": "נשא",
+            "בהעלתך": "בהעלותך",
+            "שלח לך": "שלח",
+            "קורח": "קרח",
+            "חוקת": "חקת",
+            "חוקת בלק": "חקת בלק",
+            "פנחס": "פינחס",
+            "שפטים": "שופטים",
+            "כי תבא": "כי תבוא",
+            "ניצבים": "נצבים",
+            "ניצבים וילך": "נצבים וילך"
+        };
+
+        const HOLIDAY_TRIVIA_LIST = [
+            {
+                keywords: ["ראש השנה"],
+                badge: "ראש השנה",
+                greeting: "שנה טובה וחג שמח",
+                summary: "פתיחת השנה העברית החדשה בסימן התחדשות, תקיעת שופר ואיחולים לשנה מתוקה עם תפוח בדבש ורימון.",
+                fact: "בתורה החג נקרא בכלל \"יום תרועה\", ובצלחת הסימנים המסורתית כל מאכל נבחר כמשחק מילים מלא הומור ותקווה לשנה טובה!"
+            },
+            {
+                keywords: ["כיפור"],
+                badge: "יום הכיפורים",
+                greeting: "גמר חתימה טובה",
+                summary: "היום הקדוש בשנה המוקדש לעצירה מהמרוץ, חשבון נפש, סליחה ופיוס אמיתי בין אדם לחברו ושכניו.",
+                fact: "לפי המסורת, יום הכיפורים אינו מכפר על פגיעה בין אדם לחברו עד שמפייסים אותו ישירות – תזכורת לכך שהכל מתחיל ביחסים בינינו."
+            },
+            {
+                keywords: ["שמחת תורה", "שמיני עצרת"],
+                badge: "שמיני עצרת ושמחת תורה",
+                greeting: "חג שמח",
+                summary: "חג הסיום והפתיחה מחדש של מחזור קריאת התורה השנתי בשירה והקפות, לצד תפילת הגשם הראשונה לעונה.",
+                fact: "בישראל מאחדים את שמיני עצרת ושמחת תורה ליום חג אחד, שבו מיד לאחר המילה האחרונה בתורה חוזרים בהתלהבות אל הפסוק הראשון בבראשית!"
+            },
+            {
+                keywords: ["סוכות", "הושענא רבה"],
+                badge: "חג הסוכות",
+                greeting: "חג סוכות שמח",
+                summary: "חג האסיף והיציאה אל הסוכה תחת כיפת השמיים ואל האושפיזין, לצד מצוות ארבעת המינים.",
+                fact: "ארבעת המינים מסמלים ארבעה טיפוסים שונים בעם – והמצווה מתקיימת רק כשאוגדים ומחברים את כולם יחד באגודה אחת!"
+            },
+            {
+                keywords: ["חנוכה"],
+                badge: "חג החנוכה",
+                greeting: "חנוכה שמח",
+                summary: "חג האורים המציין את גבורת החשמונאים, חנוכת המקדש ונס פך השמן שהאיר שמונה ימים בהוספת אור מיום ליום.",
+                fact: "המילה \"סופגנייה\" אינה המצאה מודרנית – \"סופגנין\" מופיעים כבר במשנה לפני כ-1,800 שנה כמאפה בצק ספוגי, הרבה לפני שהומצאה הריבה!"
+            },
+            {
+                keywords: ["טו בשבט"],
+                badge: "ט\"ו בשבט",
+                greeting: "חג אילנות שמח",
+                summary: "ראש השנה לאילנות המסמל את התעוררות הטבע והפריחה בארץ ישראל בשיא החורף, בליווי פירות הארץ.",
+                fact: "קביעת החג בט\"ו בשבט נשענת על אבחנה אקולוגית עתיקה: באמצע חודש שבט כבר ירדו רוב גשמי השנה והשרף מתחיל לעלות בעצים!"
+            },
+            {
+                keywords: ["פורים"],
+                badge: "חג הפורים",
+                greeting: "פורים שמח",
+                summary: "חג השמחה, התחפושות, משלוחי המנות והמתנות לאביונים בעקבות סיפור מגילת אסתר והתהפכות הגורל בשושן.",
+                fact: "מצוות \"משלוח מנות\" לא נועדה רק לממתקים – טעמה המקורי הוא להרבות אחווה וחברות בין שכנים ולוודא שאיש לא נשאר לבדו בחג!"
+            },
+            {
+                keywords: ["פסח"],
+                badge: "חג הפסח",
+                greeting: "חג פסח כשר ושמח",
+                summary: "חג החירות והאביב המציין את יציאת מצרים בליל הסדר המשפחתי, אכילת המצות והעברת הסיפור מדור לדור.",
+                fact: "ליל הסדר תוכנן מראש עם שירים, סמלים ו\"מה נשתנה\" כדי לעורר את סקרנות הילדים – מה שהופך אותו לערב החינוכי הוותיק בעולם!"
+            },
+            {
+                keywords: ["עצמאות"],
+                badge: "יום העצמאות",
+                greeting: "חג עצמאות שמח",
+                summary: "חג הקמתה של מדינת ישראל בה' באייר תש\"ח – יום של גאווה, דגלים וחגיגת הבית הלאומי המתחדש בארץ.",
+                fact: "הכרזת העצמאות בתל אביב נערכה ביום שישי בצהריים והסתיימה דקות ספורות לפני כניסת השבת של פרשת \"קדושים\"!"
+            },
+            {
+                keywords: ["לג בעומר"],
+                badge: "ל\"ג בעומר",
+                greeting: "ל\"ג בעומר שמח",
+                summary: "יום של אור ואחווה המציין את הפסקת המגפה בתלמידי רבי עקיבא ואת הילולת רבי שמעון בר יוחאי.",
+                fact: "המסורת מספרת שהפסקת המגפה מזכירה לנו עד כמה כבוד הדדי ופרגון בין אנשים עם דעות שונות הם סוד החוסן של כל קהילה."
+            },
+            {
+                keywords: ["שבועות"],
+                badge: "חג השבועות",
+                greeting: "חג שבועות שמח",
+                summary: "חג מתן תורה, הקציר והביכורים – שבו נהוג ללמוד אל תוך הלילה וליהנות ממאכלי חלב וגבינות חגיגיים.",
+                fact: "לשבועות יש לא פחות מארבעה שמות שונים במקורות: חג השבועות, חג הקציר, יום הביכורים ו\"עצרת\"!"
+            }
+        ];
+
+        function normalizeHebrewLookup(str) {
+            if (!str) return '';
+            return str
+                .replace(/[\u05BE\-–—/]/g, ' ')  // FIRST normalize maqaf (U+05BE), hyphens, slashes to spaces!
+                .replace(/[\u0591-\u05BD\u05BF-\u05C7]/g, '') // Then strip niqqud & cantillation marks
+                .replace(/[״"׳'()]/g, '')        // Strip quotes/parens
+                .replace(/\s+/g, ' ')
+                .trim();
+        }
+
+        function getParashaTrivia(parashaHeb) {
+            if (!parashaHeb) return null;
+            let key = normalizeHebrewLookup(parashaHeb).replace(/^פרשת\s+/, '').trim();
+            if (PARASHA_ALIASES[key]) key = PARASHA_ALIASES[key];
+            if (PARASHA_TRIVIA_DB[key]) return PARASHA_TRIVIA_DB[key];
+            // Fallback: if double parasha wasn't matched directly, try first half
+            const rawParts = parashaHeb.split(/[\u05BE\-–—]/);
+            if (rawParts.length > 1) {
+                let firstKey = normalizeHebrewLookup(rawParts[0]).replace(/^פרשת\s+/, '').trim();
+                if (PARASHA_ALIASES[firstKey]) firstKey = PARASHA_ALIASES[firstKey];
+                if (PARASHA_TRIVIA_DB[firstKey]) return PARASHA_TRIVIA_DB[firstKey];
+            }
+            return null;
+        }
+
+        function getHolidayTrivia(holidayTexts) {
+            if (!holidayTexts || holidayTexts.length === 0) return null;
+            const combined = holidayTexts.map(normalizeHebrewLookup).join(' | ');
+            for (let i = 0; i < HOLIDAY_TRIVIA_LIST.length; i++) {
+                const entry = HOLIDAY_TRIVIA_LIST[i];
+                if (entry.keywords.some(kw => combined.includes(kw))) {
+                    return entry;
+                }
+            }
+            return null;
+        }
+
+        // --- Ext API: Fetch Shabbat & Holiday Times ---
         const useShabbatTimes = () => {
             const [shabbat, setShabbat] = useState(null);
             useEffect(() => {
@@ -358,18 +868,119 @@
                         const res = await fetch(`https://www.hebcal.com/shabbat?cfg=json&geonameid=293397&m=50&lg=he`);
                         if (res.ok) {
                             const data = await res.json();
-                            if (data.items) {
-                                const parashaItem = data.items.find(item => item.category === 'parashat');
-                                const candlesItem = data.items.find(item => item.category === 'candles');
-                                const havdalahItem = data.items.find(item => item.category === 'havdalah');
-                                
-                                const parasha = parashaItem ? parashaItem.hebrew : "חג שמח";
-                                if (candlesItem && havdalahItem) {
+                            if (data.items && data.items.length > 0) {
+                                const candleItems = data.items
+                                    .filter(item => item.category === 'candles')
+                                    .sort((a, b) => new Date(a.date) - new Date(b.date));
+                                const havdalahItems = data.items
+                                    .filter(item => item.category === 'havdalah')
+                                    .sort((a, b) => new Date(a.date) - new Date(b.date));
+
+                                const pairs = [];
+                                candleItems.forEach(cItem => {
+                                    const cTime = new Date(cItem.date).getTime();
+                                    const hItem = havdalahItems.find(h => new Date(h.date).getTime() > cTime) || havdalahItems[havdalahItems.length - 1];
+                                    if (hItem) pairs.push({ candlesItem: cItem, havdalahItem: hItem });
+                                });
+
+                                if (pairs.length > 0) {
+                                    const nowMs = Date.now();
+                                    // Pick active or next upcoming candle-lighting cycle (keep current for 4h after havdalah)
+                                    const activePair = pairs.find(p => new Date(p.havdalahItem.date).getTime() + (4 * 3600 * 1000) >= nowMs) || pairs[pairs.length - 1];
+                                    const candlesItem = activePair.candlesItem;
+                                    const havdalahItem = activePair.havdalahItem;
+
                                     const cDate = new Date(candlesItem.date);
                                     const hDate = new Date(havdalahItem.date);
+                                    const prevDate = new Date(cDate.getTime() - 24 * 3600 * 1000);
+                                    const startDayStr = candlesItem.date.slice(0, 10);
+                                    const prevDayStr = prevDate.toISOString().slice(0, 10);
+                                    const endDayStr = havdalahItem.date.slice(0, 10);
+
+                                    const parashaInWindow = data.items.find(item => {
+                                        if (item.category !== 'parashat') return false;
+                                        const d = (item.date || '').slice(0, 10);
+                                        return d >= startDayStr && d <= endDayStr;
+                                    });
+
+                                    const holidaysInWindow = data.items.filter(item => {
+                                        if (item.category !== 'holiday') return false;
+                                        const d = (item.date || '').slice(0, 10);
+                                        return d >= prevDayStr && d <= endDayStr;
+                                    });
+
+                                    const yomTovItem = holidaysInWindow.find(h => h.yomtov === true);
+                                    const parashaItem = parashaInWindow || (!yomTovItem ? data.items.find(item => item.category === 'parashat') : null);
+
+                                    const holidayNames = holidaysInWindow.map(h => h.hebrew).filter(Boolean);
+                                    const holidayInfo = getHolidayTrivia(holidayNames);
+                                    const parashaInfo = parashaItem ? getParashaTrivia(parashaItem.hebrew) : null;
+
+                                    const includesShabbat = (cDate.getDay() === 5 || hDate.getDay() === 6);
+                                    const isHolidayCandles = !!yomTovItem || (!parashaItem && holidaysInWindow.length > 0);
+
+                                    let greeting = "שבת שלום";
+                                    if (holidayInfo && holidayInfo.badge === "יום הכיפורים") {
+                                        greeting = "גמר חתימה טובה";
+                                    } else if (holidayInfo && holidayInfo.badge === "ראש השנה") {
+                                        greeting = includesShabbat ? "שבת שלום ושנה טובה" : "שנה טובה וחג שמח";
+                                    } else if (isHolidayCandles) {
+                                        greeting = includesShabbat ? "שבת שלום וחג שמח" : (holidayInfo ? holidayInfo.greeting : "חג שמח");
+                                    } else if (holidayInfo) {
+                                        greeting = "שבת שלום וחג שמח";
+                                    }
+
+                                    let displayTitle = "שבת שלום";
+                                    if (parashaItem && holidayInfo) {
+                                        displayTitle = `${parashaItem.hebrew} • ${holidayInfo.badge}`;
+                                    } else if (parashaItem) {
+                                        displayTitle = parashaItem.hebrew;
+                                    } else if (holidayInfo) {
+                                        displayTitle = holidayInfo.badge;
+                                    } else if (yomTovItem && yomTovItem.hebrew) {
+                                        displayTitle = yomTovItem.hebrew;
+                                    } else if (holidaysInWindow[0] && holidaysInWindow[0].hebrew) {
+                                        displayTitle = holidaysInWindow[0].hebrew;
+                                    } else {
+                                        displayTitle = "חג שמח";
+                                    }
+
+                                    let entryLabel = "כניסת שבת";
+                                    let exitLabel = "צאת שבת";
+                                    if (isHolidayCandles && !includesShabbat) {
+                                        entryLabel = "כניסת החג";
+                                        exitLabel = "צאת החג";
+                                    } else if (isHolidayCandles && includesShabbat) {
+                                        entryLabel = "כניסת שבת וחג";
+                                        exitLabel = "צאת שבת וחג";
+                                    }
+
+                                    const triviaItems = [];
+                                    if (isHolidayCandles && holidayInfo) {
+                                        triviaItems.push({ label: `על ${holidayInfo.badge}`, summary: holidayInfo.summary, fact: holidayInfo.fact });
+                                    }
+                                    if (parashaInfo) {
+                                        triviaItems.push({ label: parashaItem ? `על ${parashaItem.hebrew}` : "על הפרשה", summary: parashaInfo.summary, fact: parashaInfo.fact });
+                                    }
+                                    if (!isHolidayCandles && holidayInfo) {
+                                        triviaItems.push({ label: `על ${holidayInfo.badge}`, summary: holidayInfo.summary, fact: holidayInfo.fact });
+                                    }
+
                                     const candles = cDate.toLocaleTimeString('he-IL', { hour: '2-digit', minute: '2-digit' });
                                     const havdalah = hDate.toLocaleTimeString('he-IL', { hour: '2-digit', minute: '2-digit' });
-                                    setShabbat({ parasha, candles, havdalah, candleDate: candlesItem.date });
+
+                                    setShabbat({
+                                        parasha: displayTitle,
+                                        greeting,
+                                        entryLabel,
+                                        exitLabel,
+                                        candles,
+                                        havdalah,
+                                        candleDate: candlesItem.date,
+                                        havdalahDate: havdalahItem.date,
+                                        isHoliday: isHolidayCandles,
+                                        triviaItems
+                                    });
                                 }
                             }
                         }
@@ -507,6 +1118,7 @@
                         if (!text || text.trim() === '') { setAlertData(null); return; }
                         const data = JSON.parse(text);
                         if (data && data.data && data.data.some(city => city.includes(ALERT_CITY))) {
+                            stopFullyKioskVideo();
                             setAlertData(data.data.filter(city => city.includes(ALERT_CITY)));
                         } else { setAlertData(null); }
                     } catch (e) {}
@@ -711,10 +1323,28 @@
             );
         };
 
-        const ImageSlideshow = ({ slides, isDark }) => {
+        const ImageSlideshow = ({ slides, cameras, settings, deviceBuilding, isDark }) => {
             const [currentSlide, setCurrentSlide] = useState(0);
-            const approvedSlides = slides.filter(s => s.status === 'approved');
-            
+            const [activeCamera, setActiveCamera] = useState(null);
+            const camCursorRef = useRef(0);
+            const launchTimerRef = useRef(null);
+            const simTimerRef = useRef(null);
+
+            const approvedSlides = (slides || []).filter(s => s.status === 'approved');
+            const camerasEnabled = settings?.camerasEnabled !== false;
+            const cameraIntervalSec = Math.max(15, parseInt(settings?.cameraIntervalSec || 60, 10) || 60);
+            const cameraDurationSec = Math.max(5, parseInt(settings?.cameraDurationSec || 12, 10) || 12);
+            const displayMode = settings?.cameraDisplayMode || 'fully';
+
+            const activeCameras = (cameras || []).filter(cam => {
+                if (!cam || cam.enabled === false) return false;
+                const url = buildCameraStreamUrl(cam, false);
+                if (!url) return false;
+                const b = cam.building || 'all';
+                if (!deviceBuilding || deviceBuilding === 'all' || b === 'all') return true;
+                return b === deviceBuilding;
+            });
+
             useEffect(() => {
                 if (approvedSlides.length === 0) return;
                 const interval = setInterval(() => {
@@ -723,22 +1353,155 @@
                 return () => clearInterval(interval);
             }, [approvedSlides.length]);
 
-            if (approvedSlides.length === 0) return <div className={`w-full h-full rounded-[2.5rem] flex items-center justify-center ${isDark ? 'bg-white/5 text-gray-500 border border-white/10' : 'bg-gray-100 text-gray-400 border border-gray-200'}`}>אין תמונות להצגה</div>;
+            const triggerCameraNow = (camToPlay) => {
+                const targetCam = camToPlay || activeCameras[camCursorRef.current % activeCameras.length];
+                if (!targetCam) return;
+                if (!camToPlay) {
+                    camCursorRef.current = (camCursorRef.current + 1) % Math.max(1, activeCameras.length);
+                }
+
+                if (launchTimerRef.current) clearTimeout(launchTimerRef.current);
+                if (simTimerRef.current) clearTimeout(simTimerRef.current);
+
+                const streamUrl = buildCameraStreamUrl(targetCam, false);
+                if (!streamUrl) return;
+
+                setActiveCamera({ ...targetCam, streamUrl });
+
+                if (displayMode === 'fully' && !streamUrl.startsWith('http')) {
+                    if (isFullyKioskAvailable()) {
+                        launchTimerRef.current = setTimeout(() => {
+                            playFullyKioskCamera(streamUrl, cameraDurationSec, () => {
+                                setActiveCamera(null);
+                            });
+                        }, 1200);
+                    } else {
+                        // Browser preview mode (when testing on PC outside Fully Kiosk)
+                        simTimerRef.current = setTimeout(() => {
+                            setActiveCamera(null);
+                        }, Math.min(cameraDurationSec, 6) * 1000);
+                    }
+                } else if (displayMode === 'fully' && streamUrl.startsWith('http') && isFullyKioskAvailable()) {
+                    launchTimerRef.current = setTimeout(() => {
+                        playFullyKioskCamera(streamUrl, cameraDurationSec, () => {
+                            setActiveCamera(null);
+                        });
+                    }, 1200);
+                } else {
+                    // Inline web video / MJPEG mode
+                    simTimerRef.current = setTimeout(() => {
+                        setActiveCamera(null);
+                    }, cameraDurationSec * 1000);
+                }
+            };
+
+            useEffect(() => {
+                if (!camerasEnabled || activeCameras.length === 0) {
+                    setActiveCamera(null);
+                    return;
+                }
+                const interval = setInterval(() => {
+                    triggerCameraNow();
+                }, cameraIntervalSec * 1000);
+
+                return () => {
+                    clearInterval(interval);
+                };
+            }, [camerasEnabled, cameraIntervalSec, cameraDurationSec, displayMode, deviceBuilding, JSON.stringify(activeCameras)]);
+
+            useEffect(() => {
+                return () => {
+                    if (launchTimerRef.current) clearTimeout(launchTimerRef.current);
+                    if (simTimerRef.current) clearTimeout(simTimerRef.current);
+                    stopFullyKioskVideo();
+                };
+            }, []);
+
+            if (approvedSlides.length === 0 && activeCameras.length === 0) {
+                return <div className={`w-full h-full rounded-[2.5rem] flex items-center justify-center ${isDark ? 'bg-white/5 text-gray-500 border border-white/10' : 'bg-gray-100 text-gray-400 border border-gray-200'}`}>אין תמונות להצגה</div>;
+            }
+
+            const isInlineWebStream = activeCamera && (displayMode === 'inline' || (activeCamera.streamUrl.startsWith('http') && !isFullyKioskAvailable()));
+            const isMjpeg = activeCamera && /\.(mjpg|mjpeg|jpg|jpeg)(\?|$)/i.test(activeCamera.streamUrl);
 
             return (
                 <div className={`relative w-full h-full rounded-[2.5rem] overflow-hidden shadow-[0_20px_50px_rgba(0,0,0,0.5)] border ${isDark ? 'border-white/10 bg-[#0f0f13]' : 'border-gray-200 bg-white'} group transition-all duration-500`}>
                     {approvedSlides.map((slide, index) => (
-                        <div key={slide.id} className={`absolute inset-0 transition-opacity duration-1000 ease-in-out ${index === currentSlide ? "opacity-100" : "opacity-0"}`}>
+                        <div key={slide.id} className={`absolute inset-0 transition-opacity duration-1000 ease-in-out ${index === currentSlide && !activeCamera ? "opacity-100" : "opacity-0"}`}>
                             <img src={slide.url} className={`w-full h-full object-contain ${isDark ? 'bg-black' : 'bg-white'}`} />
                             <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-black/20"></div>
                         </div>
                     ))}
+
+                    {approvedSlides.length === 0 && !activeCamera && activeCameras.length > 0 && (
+                        <div className="absolute inset-0 flex flex-col items-center justify-center gap-4 text-center p-8">
+                            <div className="bg-blue-500/10 border border-blue-500/30 p-5 rounded-full">
+                                <SafeLucide name="video" className="w-12 h-12 text-blue-400" />
+                            </div>
+                            <div className="text-2xl font-bold">מערך מצלמות פעיל ({activeCameras.length})</div>
+                            <button onClick={() => triggerCameraNow()} className="bg-blue-600 hover:bg-blue-500 text-white px-5 py-2.5 rounded-xl font-bold text-sm transition shadow-lg">
+                                הצג מצלמה עכשיו
+                            </button>
+                        </div>
+                    )}
+
+                    {/* Subtle camera badge button in corner when cameras are configured (hover/tap to test immediately) */}
+                    {camerasEnabled && activeCameras.length > 0 && !activeCamera && (
+                        <button
+                            onClick={() => triggerCameraNow()}
+                            className="absolute top-5 left-5 z-20 bg-black/50 hover:bg-black/80 backdrop-blur-md border border-white/15 text-white/80 hover:text-white px-3.5 py-1.5 rounded-full text-xs font-bold flex items-center gap-2 transition opacity-60 group-hover:opacity-100"
+                            title="הצג מצלמה חיה עכשיו"
+                        >
+                            <span className="w-2 h-2 rounded-full bg-red-500 animate-pulse"></span>
+                            <span>מצלמות ({activeCameras.length})</span>
+                        </button>
+                    )}
+
+                    {/* Active Camera Overlay (Inline Web Stream OR Fully Kiosk Launch Card) */}
+                    {activeCamera && (
+                        <div className="absolute inset-0 z-30 bg-[#0b0b0f] flex flex-col items-center justify-center text-white transition-opacity duration-500">
+                            <div className="absolute top-6 right-6 z-40 flex items-center gap-3 bg-black/70 backdrop-blur-md px-4 py-2 rounded-2xl border border-white/15 shadow-xl">
+                                <span className="w-3 h-3 rounded-full bg-red-500 animate-ping"></span>
+                                <span className="text-red-400 font-black tracking-wider text-sm">LIVE</span>
+                                <span className="text-white font-bold text-lg">{activeCamera.name || 'מצלמת אבטחה'}</span>
+                                {activeCamera.building && activeCamera.building !== 'all' && (
+                                    <span className="text-xs bg-blue-600/40 border border-blue-400/40 text-blue-200 px-2 py-0.5 rounded-lg">
+                                        בניין {activeCamera.building}
+                                    </span>
+                                )}
+                            </div>
+
+                            {isInlineWebStream ? (
+                                isMjpeg ? (
+                                    <img src={activeCamera.streamUrl} className="w-full h-full object-contain bg-black" alt={activeCamera.name} />
+                                ) : (
+                                    <video src={activeCamera.streamUrl} autoPlay muted playsInline className="w-full h-full object-contain bg-black" />
+                                )
+                            ) : (
+                                <div className="flex flex-col items-center justify-center text-center p-8 max-w-lg gap-4">
+                                    <div className="w-20 h-20 rounded-3xl bg-red-500/15 border border-red-500/30 flex items-center justify-center shadow-2xl">
+                                        <SafeLucide name="video" className="w-10 h-10 text-red-400 animate-pulse" />
+                                    </div>
+                                    <h3 className="text-3xl font-black tracking-tight">{activeCamera.name || 'מצלמת לובי'}</h3>
+                                    {isFullyKioskAvailable() ? (
+                                        <p className="text-gray-300 text-lg">פותח שידור מצלמה חי בנגן Fully Kiosk...</p>
+                                    ) : (
+                                        <div className="bg-white/5 border border-white/10 rounded-2xl p-4 text-sm text-gray-300 space-y-1">
+                                            <p className="font-bold text-yellow-400">תצוגת בדיקה בדפדפן רגיל</p>
+                                            <p>על מסך הטלוויזיה ב-Fully Kiosk ייפתח כעת שידור ה-RTSP החי למשך {cameraDurationSec} שניות ויחזור אוטומטית לדשבורד.</p>
+                                        </div>
+                                    )}
+                                </div>
+                            )}
+                        </div>
+                    )}
                 </div>
             );
         };
 
         const CarouselBoard = ({ messages, community, events, qrCodes, isDark }) => {
             const [tab, setTab] = useState(0); 
+            const [triviaIdx, setTriviaIdx] = useState(0);
             const holidays = useHebrewCalendar();
             const shabbat = useShabbatTimes();
 
@@ -746,17 +1509,17 @@
             const allEvents = [...(events || []), ...holidays].sort((a, b) => new Date(a.date) - new Date(b.date));
             const hasCommunity = approvedCommunity.length > 0;
             
-            // Logic to determine if Shabbat widget should show (2 days before or during)
+            // Show Shabbat / Holiday candle-lighting widget up to 3 days before candle lighting and until Havdalah day ends
             let hasShabbat = false;
             if (shabbat && shabbat.candleDate) {
                 const today = new Date();
                 today.setHours(0, 0, 0, 0);
                 const cDate = new Date(shabbat.candleDate);
                 cDate.setHours(0, 0, 0, 0);
+                const hDate = shabbat.havdalahDate ? new Date(shabbat.havdalahDate) : new Date(cDate.getTime() + 86400000);
+                hDate.setHours(23, 59, 59, 999);
                 const diffDays = Math.round((cDate - today) / (1000 * 60 * 60 * 24));
-                // diffDays <= 3 means Tuesday(3), Wednesday(2), Thursday(1), Friday(0)
-                // diffDays >= -1 means Saturday(-1)
-                if (diffDays <= 3 && diffDays >= -1) {
+                if (diffDays <= 3 && today <= hDate) {
                     hasShabbat = true;
                 }
             }
@@ -768,6 +1531,9 @@
                         if (next === 1 && !hasCommunity) next = 2;
                         if (next === 3 && !hasShabbat) next = 0;
                         if (next > 3) next = 0;
+                        if (next === 3) {
+                            setTriviaIdx(i => i + 1);
+                        }
                         return next;
                     });
                 }, 15000); 
@@ -838,34 +1604,61 @@
                             </div>
                         )}
 
-                        {tab === 3 && shabbat && (
-                            <div className={`flex flex-col h-full animate-in fade-in slide-in-from-right-4 duration-500 text-center justify-center items-center rounded-2xl ${isDark ? 'bg-gradient-to-br from-blue-900/40 to-purple-900/40 border border-blue-500/30' : 'bg-gradient-to-br from-blue-50 to-purple-50 border border-blue-200'} p-3`}>
-                                <div className="text-4xl mb-2">✨</div>
-                                <h3 className={`text-3xl font-black mb-2 ${isDark ? 'text-blue-300' : 'text-blue-700'}`}>שבת שלום</h3>
-                                <div className={`text-xl font-bold mb-6 px-5 py-2 rounded-full ${isDark ? 'bg-blue-500/20 text-blue-200' : 'bg-blue-200 text-blue-800'}`}>
-                                    {shabbat.parasha}
-                                </div>
-                                
-                                <div className="flex w-full justify-around mt-2">
-                                    <div className="flex flex-col items-center">
-                                        <span className={`text-sm mb-1 ${subTextClass}`}>כניסת שבת</span>
-                                        <span className={`text-5xl font-bold ${textClass}`}>{shabbat.candles}</span>
+                        {tab === 3 && shabbat && (() => {
+                            const triviaList = shabbat.triviaItems || [];
+                            const currentTrivia = triviaList.length > 0 ? triviaList[triviaIdx % triviaList.length] : null;
+                            return (
+                                <div className={`flex flex-col h-full animate-in fade-in slide-in-from-right-4 duration-500 text-center justify-between items-center rounded-2xl ${isDark ? 'bg-gradient-to-br from-blue-900/40 to-purple-900/40 border border-blue-500/30' : 'bg-gradient-to-br from-blue-50 to-purple-50 border border-blue-200'} p-4`}>
+                                    <div className="flex flex-col items-center w-full">
+                                        <div className="flex items-center gap-2 mb-1">
+                                            <span className="text-2xl">✨</span>
+                                            <h3 className={`text-3xl font-black ${isDark ? 'text-blue-300' : 'text-blue-700'}`}>{shabbat.greeting || "שבת שלום"}</h3>
+                                            <span className="text-2xl">✨</span>
+                                        </div>
+                                        <div className={`text-lg font-bold px-5 py-1.5 rounded-full ${isDark ? 'bg-blue-500/20 text-blue-200 border border-blue-400/20' : 'bg-blue-200 text-blue-800'}`}>
+                                            {shabbat.parasha}
+                                        </div>
                                     </div>
-                                    <div className={`w-px h-16 ${isDark ? 'bg-gray-600' : 'bg-gray-300'}`}></div>
-                                    <div className="flex flex-col items-center">
-                                        <span className={`text-sm mb-1 ${subTextClass}`}>צאת שבת</span>
-                                        <span className={`text-5xl font-bold ${textClass}`}>{shabbat.havdalah}</span>
+                                    
+                                    <div className={`flex w-full justify-around items-center py-3 px-2 rounded-2xl my-2 ${isDark ? 'bg-white/5 border border-white/10' : 'bg-white/60 border border-blue-100'}`}>
+                                        <div className="flex flex-col items-center">
+                                            <span className={`text-xs font-bold mb-0.5 ${subTextClass}`}>{shabbat.entryLabel || "כניסת שבת"}</span>
+                                            <span className={`text-4xl xl:text-5xl font-black tracking-tight ${textClass}`}>{shabbat.candles}</span>
+                                        </div>
+                                        <div className={`w-px h-12 ${isDark ? 'bg-white/20' : 'bg-gray-300'}`}></div>
+                                        <div className="flex flex-col items-center">
+                                            <span className={`text-xs font-bold mb-0.5 ${subTextClass}`}>{shabbat.exitLabel || "צאת שבת"}</span>
+                                            <span className={`text-4xl xl:text-5xl font-black tracking-tight ${textClass}`}>{shabbat.havdalah}</span>
+                                        </div>
                                     </div>
+                                    
+                                    {currentTrivia ? (
+                                        <div className={`w-full p-3.5 rounded-2xl text-right border transition-all ${isDark ? 'bg-black/30 border-yellow-400/25 shadow-inner' : 'bg-white/85 border-blue-200 shadow-sm'}`}>
+                                            <div className="flex items-center justify-between mb-1.5">
+                                                <span className={`text-xs font-black px-2.5 py-0.5 rounded-full ${isDark ? 'bg-yellow-500/20 text-yellow-300 border border-yellow-400/30' : 'bg-amber-100 text-amber-800 border border-amber-300'}`}>
+                                                    💡 {currentTrivia.label}
+                                                </span>
+                                                <span className="text-base opacity-85">{shabbat.isHoliday ? '🕯️🍷' : '📖🕯️'}</span>
+                                            </div>
+                                            <p className={`text-base leading-snug font-medium mb-1.5 ${isDark ? 'text-gray-200' : 'text-gray-800'}`}>
+                                                {currentTrivia.summary}
+                                            </p>
+                                            <p className={`text-base leading-snug ${isDark ? 'text-blue-100' : 'text-blue-950'}`}>
+                                                <span className={`font-black ${isDark ? 'text-yellow-400' : 'text-amber-700'}`}>הידעת? </span>
+                                                {currentTrivia.fact}
+                                            </p>
+                                        </div>
+                                    ) : (
+                                        <div className="flex gap-6 mt-4 opacity-80 text-3xl">
+                                            <span>📖</span>
+                                            <span>🕯️</span>
+                                            <span>🍷</span>
+                                            <span>🍞</span>
+                                        </div>
+                                    )}
                                 </div>
-                                
-                                <div className="flex gap-6 mt-8 opacity-80 text-4xl">
-                                    <span>📖</span>
-                                    <span>🕯️</span>
-                                    <span>🍷</span>
-                                    <span>🍞</span>
-                                </div>
-                            </div>
-                        )}
+                            );
+                        })()}
                     </div>
 
                     {/* Rigid Geometry added for QR codes to prevent flexbox collapse */}
@@ -1139,7 +1932,7 @@
             );
         };
 
-        const AdminView = ({ data, onUpdate }) => {
+        const AdminView = ({ data, onUpdate, deviceBuilding, onChangeDeviceBuilding }) => {
             const [auth, setAuth] = useState(false);
             const [pass, setPass] = useState("");
             
@@ -1150,6 +1943,10 @@
             const [community, setCommunity] = useState(data.community || []);
             const [events, setEvents] = useState(data.events || []);
             const [qrCodes, setQrCodes] = useState(data.qrCodes);
+            const [cameras, setCameras] = useState(data.cameras || []);
+            const [visibleCamPass, setVisibleCamPass] = useState({});
+            const [copiedCamId, setCopiedCamId] = useState(null);
+            const [testingCamId, setTestingCamId] = useState(null);
 
             useEffect(() => {
                 setSettings(data.settings);
@@ -1159,6 +1956,7 @@
                 setCommunity(data.community || []);
                 setEvents(data.events || []);
                 setQrCodes(data.qrCodes);
+                setCameras(data.cameras || []);
             }, [JSON.stringify(data)]);
 
             const [uploadingAudio, setUploadingAudio] = useState(false);
@@ -1336,6 +2134,64 @@
             const removeQr = (id) => {
                 setQrCodes(qrCodes.filter(q => q.id !== id));
             };
+
+            const addCamera = () => {
+                const newId = cameras.length > 0 ? Math.max(...cameras.map(c => c.id || 0)) + 1 : 1;
+                const defaultBuilding = (deviceBuilding && deviceBuilding !== 'all') ? deviceBuilding : '7';
+                setCameras([
+                    ...cameras,
+                    {
+                        id: newId,
+                        name: `לובי בניין ${defaultBuilding}`,
+                        building: defaultBuilding,
+                        enabled: true,
+                        ip: "",
+                        port: "554",
+                        username: "admin",
+                        password: "",
+                        channel: "1",
+                        streamType: "sub",
+                        useCustomUrl: false,
+                        customUrl: ""
+                    }
+                ]);
+            };
+
+            const updateCamera = (id, field, value) => {
+                setCameras(cameras.map(c => c.id === id ? { ...c, [field]: value } : c));
+            };
+
+            const removeCamera = (id) => {
+                setCameras(cameras.filter(c => c.id !== id));
+            };
+
+            const copyCameraUrl = (cam) => {
+                const url = buildCameraStreamUrl(cam, false);
+                if (!url) return alert("נא להזין כתובת IP תחילה.");
+                if (navigator.clipboard && navigator.clipboard.writeText) {
+                    navigator.clipboard.writeText(url).then(() => {
+                        setCopiedCamId(cam.id);
+                        setTimeout(() => setCopiedCamId(null), 2500);
+                    }).catch(() => {
+                        prompt("העתק את קישור ה-RTSP לבדיקה ב-VLC:", url);
+                    });
+                } else {
+                    prompt("העתק את קישור ה-RTSP לבדיקה ב-VLC:", url);
+                }
+            };
+
+            const testCameraInFully = (cam) => {
+                const url = buildCameraStreamUrl(cam, false);
+                if (!url) return alert("נא להזין את פרטי המצלמה (כתובת IP) תחילה.");
+                if (!isFullyKioskAvailable()) {
+                    alert("Fully Kiosk PLUS לא זוהה בדפדפן זה.\n\n• אם אתה בודק מהמחשב: לחץ על 'העתק ל-VLC' כדי לבדוק שהמצלמה והפורט עובדים.\n• אם אתה בטלוויזיה: ודא שבהגדרות Fully Kiosk מופעל:\nAdvanced Web Settings -> Enable JavaScript Interface");
+                    return;
+                }
+                setTestingCamId(cam.id);
+                playFullyKioskCamera(url, 10, () => {
+                    setTestingCamId(null);
+                });
+            };
             
             const updateSettings = (key, value) => {
                 setSettings(prev => ({ ...prev, [key]: value }));
@@ -1363,7 +2219,7 @@
             const [saveMessage, setSaveMessage] = useState("");
 
             const handleSave = () => {
-                onUpdate({ settings, messages, status, slides, qrCodes, community, events });
+                onUpdate({ settings, messages, status, slides, qrCodes, community, events, cameras });
                 setSaveMessage("הנתונים נשמרו בהצלחה!");
                 setTimeout(() => setSaveMessage(""), 3000);
             };
@@ -1649,6 +2505,300 @@
                             </section>
                         )}
                         
+                         <section className="bg-gray-800 p-6 rounded-2xl border border-blue-500/40 shadow-lg">
+                            <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-4">
+                                <div>
+                                    <h2 className="text-xl font-bold flex items-center gap-2 text-blue-400">
+                                        <SafeLucide name="video" className="w-5 h-5" /> מצלמות אבטחה (Hikvision / Fully Kiosk) ושיוך בניין
+                                    </h2>
+                                    <p className="text-xs text-gray-400 mt-1">שלב שידור חי מה-NVR בסבב התמונות בלובי, והגדר לכל מסך את הבניין שלו.</p>
+                                </div>
+                                <button onClick={addCamera} className="text-sm bg-blue-600 hover:bg-blue-500 px-4 py-2 rounded-xl font-bold shadow transition shrink-0">
+                                    + הוסף מצלמה / NVR
+                                </button>
+                            </div>
+
+                            {/* Fully Kiosk Live Detection Status */}
+                            <div className={`p-3.5 rounded-xl border mb-4 text-xs ${isFullyKioskAvailable() ? 'bg-green-900/30 border-green-500/40 text-green-200' : 'bg-gray-900/70 border-gray-700 text-gray-300'}`}>
+                                {isFullyKioskAvailable() ? (
+                                    <div className="flex items-center gap-2 font-bold text-sm text-green-400">
+                                        <SafeLucide name="check-circle" className="w-5 h-5" />
+                                        <span>Fully Kiosk PLUS זוהה במכשיר זה! ניגון מצלמות RTSP ישיר פעיל ומוכן.</span>
+                                    </div>
+                                ) : (
+                                    <div className="space-y-1">
+                                        <div className="font-bold text-yellow-400 flex items-center gap-1.5">
+                                            <SafeLucide name="info" className="w-4 h-4" />
+                                            <span>מצב עריכה מדפדפן רגיל (ממשק Fully Kiosk אינו פעיל במכשיר זה)</span>
+                                        </div>
+                                        <p className="text-gray-400">ניתן להגדיר ולשמור כאן את כל המצלמות מרחוק. בטלוויזיה בלובי (בתוך Fully Kiosk PLUS) יש לוודא פעמיים הגדרה חד-פעמית:</p>
+                                        <p className="text-gray-300 font-mono dir-ltr text-left bg-black/40 p-2 rounded">1. Advanced Web Settings &rarr; Enable JavaScript Interface = ON<br/>2. Other / Media Settings &rarr; Video Player Engine = ExoPlayer / Media3</p>
+                                    </div>
+                                )}
+                            </div>
+
+                            {/* Local Device Building Selector */}
+                            <div className="bg-gray-700/40 p-4 rounded-xl border border-gray-600 mb-4">
+                                <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+                                    <div>
+                                        <span className="font-bold text-sm block text-white">איזה בניין המסך הזה? (נשמר מקומית על מכשיר זה בלבד)</span>
+                                        <span className="text-xs text-gray-400">בחר על כל טלוויזיה בלובי את הבניין שלה כדי שתציג רק את מצלמות הלובי שלה (אפשר גם להוסיף לכתובת האתר <code className="text-yellow-300">?building=7</code>).</span>
+                                    </div>
+                                    <div className="flex flex-wrap gap-2 shrink-0">
+                                        {BUILDING_OPTIONS.map(opt => (
+                                            <button
+                                                key={opt.id}
+                                                type="button"
+                                                onClick={() => onChangeDeviceBuilding && onChangeDeviceBuilding(opt.id)}
+                                                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition border ${(deviceBuilding || 'all') === opt.id ? 'bg-blue-600 border-blue-400 text-white shadow-md' : 'bg-gray-900 border-gray-600 text-gray-300 hover:bg-gray-800'}`}
+                                            >
+                                                {opt.id === 'all' ? 'כל הבניינים' : `בניין ${opt.id}`}
+                                            </button>
+                                        ))}
+                                    </div>
+                                </div>
+                            </div>
+
+                            {/* Global Camera Rotation Timing Settings */}
+                            <div className="grid gap-3 md:grid-cols-4 bg-gray-700/30 p-4 rounded-xl border border-gray-700 mb-4">
+                                <div className="flex items-center justify-between md:justify-start gap-3">
+                                    <label className="flex items-center gap-2 cursor-pointer font-bold text-sm">
+                                        <input
+                                            type="checkbox"
+                                            checked={settings.camerasEnabled !== false}
+                                            onChange={(e) => updateSettings('camerasEnabled', e.target.checked)}
+                                            className="w-5 h-5 accent-blue-500"
+                                        />
+                                        <span>שילוב מצלמות בסבב פעיל</span>
+                                    </label>
+                                </div>
+                                <div>
+                                    <label className="block text-xs text-gray-400 mb-1 font-bold">מצב ניגון</label>
+                                    <select
+                                        value={settings.cameraDisplayMode || 'fully'}
+                                        onChange={(e) => updateSettings('cameraDisplayMode', e.target.value)}
+                                        className="w-full bg-gray-900 border border-gray-600 rounded p-2 text-sm"
+                                    >
+                                        <option value="fully">Fully Kiosk PLUS (RTSP ישיר)</option>
+                                        <option value="inline">בתוך חלון התמונות (קישור Web)</option>
+                                    </select>
+                                </div>
+                                <div>
+                                    <label className="block text-xs text-gray-400 mb-1 font-bold">כל כמה זמן לפתוח מצלמה?</label>
+                                    <select
+                                        value={settings.cameraIntervalSec || 60}
+                                        onChange={(e) => updateSettings('cameraIntervalSec', parseInt(e.target.value, 10))}
+                                        className="w-full bg-gray-900 border border-gray-600 rounded p-2 text-sm"
+                                    >
+                                        <option value={20}>כל 20 שניות (לבדיקה מהירה)</option>
+                                        <option value={30}>כל 30 שניות</option>
+                                        <option value={60}>כל דקה (מומלץ)</option>
+                                        <option value={120}>כל 2 דקות</option>
+                                        <option value={180}>כל 3 דקות</option>
+                                        <option value={300}>כל 5 דקות</option>
+                                    </select>
+                                </div>
+                                <div>
+                                    <label className="block text-xs text-gray-400 mb-1 font-bold">לכמה זמן להציג את המצלמה?</label>
+                                    <select
+                                        value={settings.cameraDurationSec || 12}
+                                        onChange={(e) => updateSettings('cameraDurationSec', parseInt(e.target.value, 10))}
+                                        className="w-full bg-gray-900 border border-gray-600 rounded p-2 text-sm"
+                                    >
+                                        <option value={8}>8 שניות</option>
+                                        <option value={12}>12 שניות (מומלץ)</option>
+                                        <option value={15}>15 שניות</option>
+                                        <option value={20}>20 שניות</option>
+                                        <option value={30}>30 שניות</option>
+                                    </select>
+                                </div>
+                            </div>
+
+                            {/* Cameras List */}
+                            <div className="space-y-4">
+                                {cameras.length === 0 && (
+                                    <div className="text-center py-6 bg-gray-900/40 rounded-xl border border-dashed border-gray-700 text-gray-400 text-sm">
+                                        טרם הוגדרו מצלמות. לחץ על <b>"+ הוסף מצלמה / NVR"</b> להוספת המצלמה הראשונה.
+                                    </div>
+                                )}
+                                {cameras.map(cam => {
+                                    const maskedUrl = buildCameraStreamUrl(cam, true);
+                                    const showPass = !!visibleCamPass[cam.id];
+                                    return (
+                                        <div key={cam.id} className={`p-4 rounded-xl border transition ${cam.enabled !== false ? 'bg-gray-700/50 border-gray-600' : 'bg-gray-800/50 border-gray-700 opacity-60'}`}>
+                                            <div className="flex flex-wrap items-center justify-between gap-3 mb-3 pb-3 border-b border-gray-600/60">
+                                                <div className="flex items-center gap-3 flex-1 min-w-[220px]">
+                                                    <input
+                                                        type="checkbox"
+                                                        checked={cam.enabled !== false}
+                                                        onChange={(e) => updateCamera(cam.id, 'enabled', e.target.checked)}
+                                                        className="w-5 h-5 accent-green-500"
+                                                        title="הפעל / השבת מצלמה"
+                                                    />
+                                                    <input
+                                                        value={cam.name || ""}
+                                                        onChange={(e) => updateCamera(cam.id, 'name', e.target.value)}
+                                                        placeholder="שם המצלמה (למשל: לובי בניין 7)"
+                                                        className="bg-gray-900 border border-gray-600 rounded px-3 py-1.5 text-sm font-bold text-yellow-400 flex-1"
+                                                    />
+                                                    <select
+                                                        value={cam.building || 'all'}
+                                                        onChange={(e) => updateCamera(cam.id, 'building', e.target.value)}
+                                                        className="bg-gray-900 border border-gray-600 rounded px-3 py-1.5 text-sm font-bold text-blue-300"
+                                                    >
+                                                        <option value="7">בניין 7</option>
+                                                        <option value="9">בניין 9</option>
+                                                        <option value="11">בניין 11</option>
+                                                        <option value="all">כל הבניינים</option>
+                                                    </select>
+                                                </div>
+                                                <div className="flex items-center gap-2">
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => testCameraInFully(cam)}
+                                                        className="bg-green-600 hover:bg-green-500 text-white text-xs font-bold px-3 py-1.5 rounded-lg flex items-center gap-1.5 transition"
+                                                        title="ניגון בדיקה ל-10 שניות ב-Fully Kiosk"
+                                                    >
+                                                        <SafeLucide name="play" className="w-3.5 h-3.5" />
+                                                        <span>{testingCamId === cam.id ? 'מנגן...' : 'בדוק בטלוויזיה'}</span>
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => copyCameraUrl(cam)}
+                                                        className="bg-gray-900 hover:bg-gray-950 border border-gray-600 text-gray-200 text-xs font-bold px-3 py-1.5 rounded-lg flex items-center gap-1.5 transition"
+                                                        title="העתק קישור RTSP מלא לבדיקה בנגן VLC במחשב"
+                                                    >
+                                                        <SafeLucide name="copy" className="w-3.5 h-3.5" />
+                                                        <span>{copiedCamId === cam.id ? 'הועתק!' : 'העתק ל-VLC'}</span>
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => removeCamera(cam.id)}
+                                                        className="bg-red-500/20 hover:bg-red-500 text-red-300 hover:text-white p-1.5 rounded-lg transition"
+                                                        title="מחק מצלמה"
+                                                    >
+                                                        <SafeLucide name="trash-2" className="w-4 h-4" />
+                                                    </button>
+                                                </div>
+                                            </div>
+
+                                            {!cam.useCustomUrl ? (
+                                                <div className="grid grid-cols-2 md:grid-cols-6 gap-3">
+                                                    <div className="col-span-2">
+                                                        <label className="block text-xs text-gray-400 mb-1">כתובת IP של ה-NVR</label>
+                                                        <input
+                                                            value={cam.ip || ""}
+                                                            onChange={(e) => updateCamera(cam.id, 'ip', e.target.value)}
+                                                            placeholder="למשל: 84.108.10.20"
+                                                            className="w-full bg-gray-900 border border-gray-600 rounded p-2 text-sm text-left dir-ltr font-mono"
+                                                        />
+                                                    </div>
+                                                    <div>
+                                                        <label className="block text-xs text-gray-400 mb-1">פורט RTSP</label>
+                                                        <input
+                                                            value={cam.port || "554"}
+                                                            onChange={(e) => updateCamera(cam.id, 'port', e.target.value)}
+                                                            placeholder="554"
+                                                            className="w-full bg-gray-900 border border-gray-600 rounded p-2 text-sm text-left dir-ltr font-mono"
+                                                        />
+                                                    </div>
+                                                    <div>
+                                                        <label className="block text-xs text-gray-400 mb-1">שם משתמש</label>
+                                                        <input
+                                                            value={cam.username || ""}
+                                                            onChange={(e) => updateCamera(cam.id, 'username', e.target.value)}
+                                                            placeholder="admin"
+                                                            className="w-full bg-gray-900 border border-gray-600 rounded p-2 text-sm text-left dir-ltr"
+                                                        />
+                                                    </div>
+                                                    <div className="col-span-2">
+                                                        <label className="block text-xs text-gray-400 mb-1">סיסמה</label>
+                                                        <div className="flex gap-1">
+                                                            <input
+                                                                type={showPass ? "text" : "password"}
+                                                                value={cam.password || ""}
+                                                                onChange={(e) => updateCamera(cam.id, 'password', e.target.value)}
+                                                                placeholder="סיסמת NVR"
+                                                                className="w-full bg-gray-900 border border-gray-600 rounded p-2 text-sm text-left dir-ltr flex-1"
+                                                            />
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => setVisibleCamPass(prev => ({ ...prev, [cam.id]: !prev[cam.id] }))}
+                                                                className="bg-gray-900 border border-gray-600 px-2.5 rounded text-gray-400 hover:text-white text-xs"
+                                                                title={showPass ? "הסתר סיסמה" : "הצג סיסמה"}
+                                                            >
+                                                                <SafeLucide name={showPass ? "eye-off" : "eye"} className="w-4 h-4" />
+                                                            </button>
+                                                        </div>
+                                                    </div>
+                                                    <div className="col-span-1">
+                                                        <label className="block text-xs text-gray-400 mb-1">מס' מצלמה ב-NVR</label>
+                                                        <input
+                                                            type="number"
+                                                            min="1"
+                                                            max="64"
+                                                            value={cam.channel || "1"}
+                                                            onChange={(e) => updateCamera(cam.id, 'channel', e.target.value)}
+                                                            className="w-full bg-gray-900 border border-gray-600 rounded p-2 text-sm text-center dir-ltr font-bold"
+                                                        />
+                                                    </div>
+                                                    <div className="col-span-2 md:col-span-3">
+                                                        <label className="block text-xs text-gray-400 mb-1">איכות זרם (Hikvision Stream)</label>
+                                                        <select
+                                                            value={cam.streamType || 'sub'}
+                                                            onChange={(e) => updateCamera(cam.id, 'streamType', e.target.value)}
+                                                            className="w-full bg-gray-900 border border-gray-600 rounded p-2 text-sm"
+                                                        >
+                                                            <option value="sub">זרם משני - Sub Stream (מהיר וחלק לטלוויזיה - מומלץ)</option>
+                                                            <option value="main">זרם ראשי - Main Stream (HD מלא - דורש רוחב פס גבוה)</option>
+                                                        </select>
+                                                    </div>
+                                                    <div className="col-span-2 flex items-end">
+                                                        <label className="flex items-center gap-2 text-xs text-gray-400 cursor-pointer pb-2">
+                                                            <input
+                                                                type="checkbox"
+                                                                checked={!!cam.useCustomUrl}
+                                                                onChange={(e) => updateCamera(cam.id, 'useCustomUrl', e.target.checked)}
+                                                                className="accent-blue-500"
+                                                            />
+                                                            <span>הזן קישור RTSP / וידאו ידני מותאם אישית</span>
+                                                        </label>
+                                                    </div>
+                                                </div>
+                                            ) : (
+                                                <div className="space-y-2">
+                                                    <div className="flex items-center justify-between">
+                                                        <label className="text-xs text-gray-400 font-bold">קישור מלא לזרם (RTSP או HTTP/MP4/MJPEG):</label>
+                                                        <label className="flex items-center gap-2 text-xs text-blue-300 cursor-pointer">
+                                                            <input
+                                                                type="checkbox"
+                                                                checked={!!cam.useCustomUrl}
+                                                                onChange={(e) => updateCamera(cam.id, 'useCustomUrl', e.target.checked)}
+                                                                className="accent-blue-500"
+                                                            />
+                                                            <span>מצב קישור ידני (בטל סימון לחזרה לטופס Hikvision)</span>
+                                                        </label>
+                                                    </div>
+                                                    <input
+                                                        value={cam.customUrl || ""}
+                                                        onChange={(e) => updateCamera(cam.id, 'customUrl', e.target.value)}
+                                                        placeholder="rtsp://admin:password@1.2.3.4:554/Streaming/Channels/102"
+                                                        className="w-full bg-gray-900 border border-gray-600 rounded p-2 text-sm text-left dir-ltr font-mono"
+                                                    />
+                                                </div>
+                                            )}
+
+                                            {maskedUrl && (
+                                                <div className="mt-3 pt-2 border-t border-gray-700/70 flex items-center justify-between text-xs text-gray-400 font-mono dir-ltr text-left">
+                                                    <span className="truncate">{maskedUrl}</span>
+                                                </div>
+                                            )}
+                                        </div>
+                                    );
+                                })}
+                            </div>
+                        </section>
+
                         <section className="bg-gray-800 p-6 rounded-2xl border border-gray-700">
                             <h2 className="text-xl font-bold mb-4 flex items-center gap-2">
                                 <SafeLucide name="image" className="w-5 h-5" /> תמונות באוויר (פעילות)
@@ -1800,7 +2950,13 @@
 
         // --- Main App ---
         const App = () => {
-            const [view, setView] = useState('display'); 
+            const [view, setView] = useState(() => {
+                const h = window.location.hash;
+                if (h === '#admin') return 'admin';
+                if (h === '#upload') return 'upload';
+                return 'display';
+            });
+            const [deviceBuilding, setDeviceBuilding] = useState(() => getDeviceBuildingId());
             const [settings, setSettings] = useData('settings', INITIAL_DATA.settings);
             const [messages, setMessages] = useData('messages', INITIAL_DATA.messages);
             const [community, setCommunity] = useData('community', []);
@@ -1808,6 +2964,7 @@
             const [status, setStatus] = useData('status', INITIAL_DATA.status);
             const [slides, setSlides] = useData('slides', INITIAL_DATA.slides);
             const [qrCodes, setQrCodes] = useData('qrCodes', INITIAL_DATA.qrCodes);
+            const [cameras, setCameras] = useData('cameras', INITIAL_DATA.cameras, view === 'upload');
 
             // Theme Logic
             const [isDark, setIsDark] = useState(true);
@@ -1855,15 +3012,24 @@
 
             if (view === 'upload') return <UploadView slides={slides} community={community} onUploadSlides={setSlides} onUploadCommunity={setCommunity} logoUrl={settings?.buildingLogoUrl} />;
             
-            if (view === 'admin') return <AdminView data={{settings, messages, status, slides, qrCodes, community, events}} onUpdate={(newData) => {
-                setSettings(newData.settings);
-                setMessages(newData.messages);
-                setStatus(newData.status);
-                setSlides(newData.slides);
-                setQrCodes(newData.qrCodes);
-                setCommunity(newData.community);
-                setEvents(newData.events);
-            }} />;
+            if (view === 'admin') return <AdminView
+                data={{settings, messages, status, slides, qrCodes, community, events, cameras}}
+                deviceBuilding={deviceBuilding}
+                onChangeDeviceBuilding={(bId) => {
+                    saveDeviceBuildingId(bId);
+                    setDeviceBuilding(bId);
+                }}
+                onUpdate={(newData) => {
+                    setSettings(newData.settings);
+                    setMessages(newData.messages);
+                    setStatus(newData.status);
+                    setSlides(newData.slides);
+                    setQrCodes(newData.qrCodes);
+                    setCommunity(newData.community);
+                    setEvents(newData.events);
+                    if (newData.cameras !== undefined) setCameras(newData.cameras);
+                }}
+            />;
             
             return (
                 <div 
@@ -1879,7 +3045,7 @@
                             <div className="h-full w-full relative">
                                 {/* Decorative glow behind slideshow */}
                                 <div className={`absolute -inset-4 rounded-[3rem] blur-3xl opacity-20 ${isDark ? 'bg-gradient-to-r from-blue-600 to-purple-600' : 'bg-transparent'} -z-10`}></div>
-                                <ImageSlideshow slides={slides} isDark={isDark} />
+                                <ImageSlideshow slides={slides} cameras={cameras} settings={settings} deviceBuilding={deviceBuilding} isDark={isDark} />
                             </div>
                         </div>
                     </div>
